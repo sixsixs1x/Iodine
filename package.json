@@ -1,0 +1,25 @@
+{
+  "name": "iodine",
+  "version": "0.1.0",
+  "private": true,
+  "license": "Apache-2.0 AND LGPL-2.1-only AND LGPL-2.1-or-later",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc && vite build",
+    "test": "vitest run",
+    "stage": "node tools/stage-dump.js",
+    "codegen": "node tools/codegen.js",
+    "compile": "node tools/compile-shards.js",
+    "audio": "node tools/build-ffmpeg-xma.js",
+    "link": "node tools/link.js",
+    "play": "node tools/play.js"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.10",
+    "playwright-core": "^1.50.1",
+    "typescript": "^5.7.3",
+    "vite": "^6.2.0",
+    "vitest": "^3.0.7"
+  }
+}

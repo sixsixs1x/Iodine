@@ -1,0 +1,3 @@
+html, body { margin: 0; padding: 0; background: #000; color: #fff; height: 100%; }
+#app { display: flex; align-items: center; justify-content: center; height: 100vh; font-family: system-ui, sans-serif; }
+#screen { max-width: 100vw; max-height: 100vh; aspect-ratio: 16 / 9; }

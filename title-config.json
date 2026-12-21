@@ -1,0 +1,52 @@
+{
+  "schemaVersion": 1,
+  "projectName": "Iodine",
+  "titleId": "4D5308AB",
+  "titleName": "Gears of War 3",
+  "modulePrefix": "iodine_gow3",
+  "wasmExportName": "createIodineModule",
+  "analysisManifestRelPath": ".toolchains/cogbox/Gears3-Native/gow3_manifest_tu6.toml",
+  "minCompiledFunctions": 55000,
+  "minDispatchMappings": 290000,
+  "vfs": {
+    "enableZipExtraField0x1123": false
+  },
+  "expectedDump": {
+    "titleId": "4D5308AB",
+    "discVersion": "0.0.0.11",
+    "titleUpdateVersion": "0.0.6.11",
+    "isoSize": 8738846720,
+    "tuPackageSize": 3399680,
+    "xgd3Magic": "MICROSOFT*XBOX*MEDIA"
+  },
+  "approvedDump": {
+    "mediaId": "58122AD6",
+    "version": "0.0.0.11",
+    "region": "Region-Free (0xFFFFFFFF)",
+    "isoSize": 8738846720,
+    "partitionOffset": 34078720,
+    "fileCount": 2592,
+    "xgd3Magic": "MICROSOFT*XBOX*MEDIA",
+    "baseExecutables": {
+      "default.xex": {
+        "size": 21938176,
+        "sha256": "4E5D00B8F584F42951344B26A2AE8292BB30C7634B1A75CEC0C70A80B3F8F790"
+      }
+    },
+    "titleUpdate6": {
+      "version": "0.0.6.11",
+      "baseVersion": "0.0.0.11",
+      "mediaId": "58122AD6",
+      "packageSize": 3399680,
+      "packageSha256": "E77418E083A300F5684BA130948CA6F2B2A964A53C77C1DD1B83DFCF4DD0A204",
+      "extractedFileCount": 101,
+      "files": {
+        "default.xexp": {
+          "size": 1908736,
+          "sha256": "307B2AEDE15B2697D059939DFD458B8D2FB2C0AFD635BD7924714DBF2F31295E"
+        }
+      }
+    }
+  },
+  "dynamicModules": []
+}

@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Iodine: Synthetic Xenon + WebGPU Proof</title>
+  <link rel="icon" href="data:," />
+  <link rel="stylesheet" href="/src/host/synth-style.css" />
+</head>
+<body>
+  <main id="stage">
+    <canvas id="screen" width="1280" height="720"></canvas>
+    <div id="hud">
+      <button id="btn-replay" type="button">Replay</button>
+      <button id="btn-tone" type="button">Tone: Off</button>
+      <span id="status">Initializing WASM + WebGPU worker…</span>
+    </div>
+  </main>
+  <script type="module" src="/src/host/synth-main.ts"></script>
+</body>
+</html>

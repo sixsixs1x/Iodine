@@ -1,0 +1,114 @@
+Iodine
+Copyright 2026 sixsixs1x
+
+Iodine is licensed under the Apache License, Version 2.0, except where noted
+below. See LICENSE. The
+notices below cover other people's work and keep their own terms.
+No third-party repository, toolchain, game file or generated game code is
+included in this repository.
+
+-------------------------------------------------------------------------------
+ShiftGlue SDK, ReXGlue and Xenia
+https://github.com/arcanite24/shiftglue-sdk
+https://github.com/rexglue/rexglue-sdk
+https://github.com/xenia-project/xenia
+
+Used as the static recompiler, as build-time headers, and as the reference for
+Xbox 360 hardware behavior and file formats. Interface declarations and packing
+macros in tools/host/include/rex follow the SDK's headers. Those headers carry
+these additional notices, under the same license:
+
+  Copyright 2014 Ben Vanik. All rights reserved. (system/mmio_handler.h)
+  Copyright 2015 Ben Vanik. All rights reserved. (thread/mutex.h)
+  Copyright 2020 Ben Vanik. All rights reserved. (platform.h)
+  Copyright (c) 2026 Tom Clay (platform/fpscr.h)
+
+The depth bias conversion in src/web-runtime/webgpu-executor.ts follows Xenia's
+draw utilities, Copyright 2022 Ben Vanik. All rights reserved.
+
+Copyright (c) 2026, Tom Clay <tomc@tctechstuff.com>
+
+Portions of this software are derived from the Xenia project:
+Copyright (c) 2022, Ben Vanik and Xenia project contributors
+https://xenia.jp
+
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice, this
+   list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+
+3. Neither the name of the copyright holder nor the names of its
+   contributors may be used to endorse or promote products derived from
+   this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+-------------------------------------------------------------------------------
+libmspack
+https://github.com/kyz/libmspack
+
+tools/host/src/eh_lzx.cpp and tools/host/include/eh_lzx.hpp are based on the LZX
+decoder in libmspack and were modified for Iodine in 2026. These two files are
+licensed under the GNU Lesser General Public License, version 2.1 only. See
+LICENSE.LGPL-2.1.
+
+  (C) 2003-2023 Stuart Caie
+  Decoding table construction originally coded by David Tritscher
+  The LZX method was created by Jonathan Forbes and Tomi Poutanen, adapted by
+  Microsoft Corporation
+
+-------------------------------------------------------------------------------
+COGBox
+https://github.com/Shagg88/COGBox
+
+The build reads function and switch-table facts from a COGBox manifest that the
+builder downloads. No COGBox file is included here.
+
+MIT License
+
+Copyright (c) 2026 Shagg
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+-------------------------------------------------------------------------------
+FFmpeg
+https://ffmpeg.org
+
+tools/build-ffmpeg-xma.js compiles the XMA decoder from an FFmpeg 7.1.1 source
+tree that the builder downloads. FFmpeg is licensed under the GNU Lesser General
+Public License, version 2.1 or later. No FFmpeg source or binary is included
+here. The C bridge and configuration text embedded in that script is available
+under the LGPL, version 2.1 or later. Anyone distributing a built module must
+meet the LGPL's terms.

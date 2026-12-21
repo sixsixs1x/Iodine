@@ -1,0 +1,7 @@
+tools/git-hooks/* text eol=lf
+src/** text eol=lf
+tools/** text eol=lf
+tests/** text eol=lf
+*.md text eol=lf
+LICENSE* text eol=lf
+NOTICE text eol=lf

@@ -1,0 +1,99 @@
+#!/bin/sh
+
+set -u
+
+MAX_BYTES=2097152
+FORBIDDEN='(^|/)(build|dist|node_modules|[.]npm-cache|assets-staging|recomp|generated|shader_cache|saves|[.]toolchains|[.]wasi|scratch|[.]runtime|tus)/|(^|/)tu_|(^|/)tu[0-9a-f]+_|[.](xbe|iso|xiso|wasm|xex|xexp|god|stfs|pirs|live|fsb|fev|carbin|xds|fxobj|slt|spv|dxil|wgsl|hlsl|xma|xwb|xsb|zip|bin|img|xxx|tfc|bik|upk|u)$|[.]ini[.]xbox$|^tools/(disasm|func_id|abi_analysis|codegen)/output/|^docs/scoreboard[.]json$'
+ZERO=0000000000000000000000000000000000000000
+remote_name="${1:-}"
+fail=0
+
+while read -r local_ref local_sha remote_ref remote_sha; do
+  [ -z "${local_ref:-}" ] && continue
+  [ "$local_sha" = "$ZERO" ] && continue
+
+  obj_type=$(git cat-file -t "$local_sha")
+  rc=$?
+  if [ "$rc" -ne 0 ]; then
+    echo "pre-push guard: refusing to push $local_ref (unreadable object $local_sha)" >&2
+    fail=1
+    continue
+  fi
+  if [ "$obj_type" = "tag" ]; then
+    local_commit=$(git rev-parse --verify "${local_sha}^{commit}" 2>/dev/null)
+    rc=$?
+    if [ "$rc" -ne 0 ] || [ -z "$local_commit" ]; then
+      echo "pre-push guard: refusing to push $local_ref (tag does not peel to a commit)" >&2
+      fail=1
+      continue
+    fi
+  elif [ "$obj_type" = "commit" ]; then
+    local_commit="$local_sha"
+  else
+    echo "pre-push guard: refusing to push $local_ref (unsupported object type: $obj_type)" >&2
+    fail=1
+    continue
+  fi
+
+  if [ "$remote_sha" = "$ZERO" ]; then
+    if [ -n "$remote_name" ]; then
+      commits=$(git rev-list "$local_commit" --not --remotes="$remote_name")
+    else
+      commits=$(git rev-list "$local_commit")
+    fi
+    rc=$?
+  else
+    commits=$(git rev-list "$remote_sha..$local_commit")
+    rc=$?
+  fi
+  if [ "$rc" -ne 0 ]; then
+    echo "pre-push guard: refusing to push $local_ref (git rev-list failed with exit $rc)" >&2
+    fail=1
+    continue
+  fi
+
+  out=$(
+    for commit in $commits; do
+      printf 'EH_COMMIT\t%s\000' "$commit"
+      if ! git -c core.quotepath=false ls-tree -r -l -z "$commit"; then
+        printf 'EH_LS_TREE_ERR\t%s\000' "$commit"
+      fi
+    done | awk -F '\t' -v max="$MAX_BYTES" -v re="$FORBIDDEN" -v ref="$local_ref" '
+      BEGIN { RS = "\0" }
+      $1 == "EH_COMMIT" && NF == 2 { commit = $2; next }
+      $1 == "EH_LS_TREE_ERR" && NF == 2 {
+        print "pre-push guard: refusing to push " ref " (git ls-tree failed on " $2 ")"
+        bad = 1
+        next
+      }
+      NF >= 2 {
+        n = split($1, meta, /[ ]+/)
+        if (n < 4 || meta[2] != "blob") next
+        size = meta[4] + 0
+        tab = index($0, "\t")
+        path = substr($0, tab + 1)
+        lpath = tolower(path)
+        if (size > max) {
+          print "pre-push guard: refusing to push " ref " (commit " commit "): too large (" size " bytes): " path
+          bad = 1
+        } else if (lpath ~ re) {
+          print "pre-push guard: refusing to push " ref " (commit " commit "): forbidden path: " path
+          bad = 1
+        }
+      }
+      END { exit bad ? 3 : 0 }'
+  )
+  rc=$?
+  if [ "$rc" -eq 3 ]; then
+    printf '%s\n' "$out" >&2
+    fail=1
+  elif [ "$rc" -ne 0 ]; then
+    echo "pre-push guard: refusing to push $local_ref (awk inspection failed with exit $rc)" >&2
+    fail=1
+  elif [ -n "$out" ]; then
+    printf '%s\n' "$out" >&2
+    fail=1
+  fi
+done
+
+exit $fail
