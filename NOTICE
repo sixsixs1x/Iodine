@@ -75,7 +75,7 @@ LICENSE.LGPL-2.1.
 
 -------------------------------------------------------------------------------
 COGBox
-https://github.com/Shagg88/COGBox
+https://gitlab.com/shagg88/cogbox
 
 The build reads function and switch-table facts from a COGBox manifest that the
 builder downloads. No COGBox file is included here.
