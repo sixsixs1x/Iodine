@@ -35,3 +35,9 @@ npm run play
 ```
 
 `compile` takes a while. Then open http://127.0.0.1:4174.
+
+## Screenshots
+
+![Gears of War 3 running in Edge: a street fight](screenshots/street.jpg)
+
+![Gears of War 3 running in Edge: a path between giant stalks](screenshots/stalks.jpg)
