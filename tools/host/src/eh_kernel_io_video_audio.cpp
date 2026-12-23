@@ -115,7 +115,7 @@ struct Ring {
 
 struct CbRec { uint64_t t; uint32_t dur_us; uint32_t wait_us; int32_t fill; uint32_t flags; };
 struct SubRec { uint64_t t; uint32_t peak_milli; uint32_t repeat_dist; int32_t fill; uint32_t pad; };
-struct ReadRec { uint64_t t; uint32_t dur_us; uint32_t req; uint32_t got; uint32_t tid; uint32_t path_id; uint32_t flags; };
+struct ReadRec { uint64_t t; uint64_t offset; uint32_t dur_us; uint32_t req; uint32_t got; uint32_t tid; uint32_t path_id; uint32_t flags; uint32_t lr; uint32_t pad; };
 struct KickBin {
   std::atomic<uint64_t> epoch{0};
   std::atomic<uint32_t> count{0};
@@ -235,8 +235,8 @@ void note_gap(uint32_t gap_us) noexcept {
   atomic_max(g_gap_max_us, gap_us);
 }
 
-void note_read(uint64_t t0, uint32_t req, uint32_t got, uint32_t tid, const std::string& path,
-               uint32_t flags) {
+void note_read(uint64_t t0, uint64_t offset, uint32_t req, uint32_t got, uint32_t tid,
+               uint32_t lr, const std::string& path, uint32_t flags) {
   const uint32_t dur = static_cast<uint32_t>(std::min<uint64_t>(now_us() - t0, 0xFFFFFFFFull));
   if (t_in_pump) {
     flags |= kRdInPump;
@@ -245,7 +245,7 @@ void note_read(uint64_t t0, uint32_t req, uint32_t got, uint32_t tid, const std:
   if (got < req) flags |= kRdShort;
   atomic_max(g_read_max_us, dur);
   if (dur > 20000u) g_reads_slow.fetch_add(1, std::memory_order_relaxed);
-  g_reads.push(ReadRec{t0, dur, req, got, tid, path_id(path), flags});
+  g_reads.push(ReadRec{t0, offset, dur, req, got, tid, path_id(path), flags, lr, 0u});
 }
 
 }
@@ -477,10 +477,25 @@ std::string audio_trace_dump(uint32_t window_ms) {
   first = true;
   g_reads.for_each_recent(since, [&](const ReadRec& r) {
     os << (first ? "" : ",") << "[" << age(r.t) << "," << r.dur_us << "," << r.req << "," << r.got << "," << r.tid
-       << "," << r.path_id << "," << r.flags << "]";
+       << "," << r.path_id << "," << r.flags << "," << r.offset << "," << r.lr << "]";
     first = false;
     used_paths.push_back(r.path_id);
   });
+  os << "],\"threadWatch\":[";
+  first = true;
+  for (uint32_t s = 0; s < kMaxWatchThreads; ++s) {
+    const uint32_t tid = g_thread_watch[s].tid.load(std::memory_order_relaxed);
+    if (!tid) continue;
+    const char* lsc = g_thread_watch[s].last_sc.load(std::memory_order_relaxed);
+    os << (first ? "" : ",") << "[" << s << "," << tid << ","
+       << g_thread_watch[s].entry_va.load(std::memory_order_relaxed) << ",\""
+       << (lsc ? lsc : "") << "\","
+       << g_thread_watch[s].last_lr.load(std::memory_order_relaxed) << ","
+       << g_thread_watch[s].last_r3.load(std::memory_order_relaxed) << ","
+       << g_thread_watch[s].sc_count.load(std::memory_order_relaxed) << ","
+       << g_thread_watch[s].exited.load(std::memory_order_relaxed) << "]";
+    first = false;
+  }
   os << "],\"kickBinUs\":" << kKickBinUs << ",\"kickBins\":[";
   first = true;
   {
@@ -1430,6 +1445,7 @@ struct AsyncReadJob {
   uint32_t apc_routine = 0;
   uint32_t apc_ctx = 0;
   uint32_t issuing_tid = 0;
+  uint32_t issuing_lr = 0;
   uint64_t trace_t0 = 0;
   uint32_t trace_flags = 0;
 };
@@ -1516,7 +1532,7 @@ void complete_read_job_once(const AsyncReadJob& job, uint32_t final_status, uint
   uint32_t iocp_key = 0;
   {
     std::lock_guard<std::mutex> lk(job.file->mu);
-    if (final_status == kStatusSuccess && total_got > 0) {
+    if (job.file->is_synchronous && final_status == kStatusSuccess && total_got > 0) {
       job.file->file_pos = job.offset + static_cast<uint64_t>(total_got);
     }
     iocp_h = job.file->io_completion_handle;
@@ -1524,8 +1540,8 @@ void complete_read_job_once(const AsyncReadJob& job, uint32_t final_status, uint
   }
 
   if (record_read_telemetry) {
-    atrace::note_read(job.trace_t0, job.to_read, total_got, job.issuing_tid, job.file->file_path,
-                      job.trace_flags);
+    atrace::note_read(job.trace_t0, job.offset, job.to_read, total_got, job.issuing_tid,
+                      job.issuing_lr, job.file->file_path, job.trace_flags);
     k.telemetry().vfs_reads.fetch_add(1, std::memory_order_relaxed);
     k.telemetry().vfs_bytes_read.fetch_add(static_cast<uint64_t>(total_got), std::memory_order_relaxed);
   }
@@ -1708,7 +1724,7 @@ EH_EXPORT(NtOpenFile) {
   const uint32_t handle_out = eh::arg_u32(ctx, base, 0);
   const uint32_t oa_va = eh::arg_u32(ctx, base, 2);
   const uint32_t iosb_va = eh::arg_u32(ctx, base, 3);
-  const uint32_t open_opts = eh::arg_u32(ctx, base, 4);
+  const uint32_t open_opts = eh::arg_u32(ctx, base, 5);
 
   std::string path = eh::read_object_attributes_path(base, oa_va);
   uint64_t fsize = 0;
@@ -1815,6 +1831,7 @@ EH_EXPORT(NtReadFile) {
   job.apc_routine = apc_routine;
   job.apc_ctx = apc_ctx;
   job.issuing_tid = issuing_tid;
+  job.issuing_lr = static_cast<uint32_t>(ctx.lr);
   job.trace_t0 = eh::atrace::now_us();
   job.trace_flags = trace_flags;
 
@@ -1933,6 +1950,7 @@ EH_EXPORT(NtReadFileScatter) {
   job.apc_routine = apc_routine;
   job.apc_ctx = apc_ctx;
   job.issuing_tid = issuing_tid;
+  job.issuing_lr = static_cast<uint32_t>(ctx.lr);
   job.trace_t0 = eh::atrace::now_us();
   job.trace_flags = trace_flags;
 

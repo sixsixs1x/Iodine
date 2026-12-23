@@ -50,8 +50,13 @@ export function computeGuestTextureCubeFootprintBytes(
   height: number,
   pitchTexels: number,
   tiled: boolean,
-  info: XenosTextureFormatInfo
+  info: XenosTextureFormatInfo,
+  faceCount = 6
 ): number {
+  const faces = Math.max(1, Math.min(6, faceCount | 0));
+  if (faces === 1) {
+    return computeGuestTexture2DFootprintBytes(width, height, pitchTexels, tiled, info);
+  }
   const blocksX = Math.max(1, Math.ceil(width / info.blockWidth));
   const blocksY = Math.max(1, Math.ceil(height / info.blockHeight));
   const pitchBlocks = Math.max(blocksX, Math.ceil(Math.max(pitchTexels, width) / info.blockWidth));
@@ -61,7 +66,7 @@ export function computeGuestTextureCubeFootprintBytes(
   const faceGuestBytes = tiled
     ? ((tilePitchBlocks * tileHeightBlocks * bpb + 4095) & ~4095)
     : ((((pitchBlocks * bpb + 255) & ~255) * blocksY + 4095) & ~4095);
-  return Math.max(256, faceGuestBytes * 6);
+  return Math.max(256, faceGuestBytes * faces);
 }
 
 export function computeGuestTexture3DFootprintBytes(
@@ -732,8 +737,10 @@ export function decodeGuestTextureCube(
   format: number,
   endian: number,
   info: XenosTextureFormatInfo,
-  memBaseOffset = 0xa0000000
+  memBaseOffset = 0xa0000000,
+  faceCount = 6
 ): DecodedTextureVolume {
+  const faces = Math.max(1, Math.min(6, faceCount | 0));
   const bw = info.blockWidth;
   const bh = info.blockHeight;
   const bpb = info.guestBytesPerBlock;
@@ -760,21 +767,26 @@ export function decodeGuestTextureCube(
   );
   const faceBytes = first.bytesPerRow * first.rowsPerImage;
   const out = new Uint8Array(faceBytes * 6);
-  out.set(first.data.subarray(0, faceBytes), 0);
+  const firstSlice = first.data.subarray(0, faceBytes);
+  out.set(firstSlice, 0);
+  let lastSlice = firstSlice;
   for (let face = 1; face < 6; face++) {
-    const s = decodeGuestTextureSlice2D(
-      mem,
-      (guestPhysBase + face * faceGuestBytes) >>> 0,
-      width,
-      height,
-      pitchTexels,
-      tiled,
-      format,
-      endian,
-      info,
-      memBaseOffset
-    );
-    out.set(s.data.subarray(0, faceBytes), face * faceBytes);
+    if (face < faces) {
+      const s = decodeGuestTextureSlice2D(
+        mem,
+        (guestPhysBase + face * faceGuestBytes) >>> 0,
+        width,
+        height,
+        pitchTexels,
+        tiled,
+        format,
+        endian,
+        info,
+        memBaseOffset
+      );
+      lastSlice = s.data.subarray(0, faceBytes);
+    }
+    out.set(lastSlice, face * faceBytes);
   }
   return {
     data: out,

@@ -26,6 +26,10 @@ these additional notices, under the same license:
 The depth bias conversion in src/web-runtime/webgpu-executor.ts follows Xenia's
 draw utilities, Copyright 2022 Ben Vanik. All rights reserved.
 
+The reference helpers in tools/test-host/simd_test.cpp are adapted from the
+SDK's rex/ppc/intrinsics.h. tools/wasm-ppc-headers.js quotes short passages of
+rex/ppc/context.h and rex/ppc/intrinsics.h to patch them at build time.
+
 Copyright (c) 2026, Tom Clay <tomc@tctechstuff.com>
 
 Portions of this software are derived from the Xenia project:

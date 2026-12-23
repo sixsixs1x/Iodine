@@ -16,6 +16,7 @@ import {
 } from "./build-stamp.js";
 import { assertInsideBuild, prepareEmscriptenEnv, resolveShiftglueKit } from "./toolchain.js";
 import { ensureWasmPpcHeaders } from "./wasm-ppc-headers.js";
+import { hotKernelPredicate, transformLeafCtxShadow } from "./leaf-ctx-shadow.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
@@ -59,6 +60,8 @@ export function computeShardHeaderStamp(root = ROOT, moduleName = "default") {
   const wasmPpcIncDir = fs.existsSync(incWasmCandidate) ? incWasmCandidate : ensureWasmPpcHeaders(root);
   const h = crypto.createHash("sha256");
   const headers = [...walkFiles(hostIncludeDir), ...walkFiles(wasmPpcIncDir)];
+  const shadowPassPath = path.resolve(root, "tools", "leaf-ctx-shadow.js");
+  if (fs.existsSync(shadowPassPath)) headers.push(shadowPassPath);
   const pchPath = path.join(recompDir, `${modulePrefix}_pch.h`);
   const initHPath = path.join(recompDir, `${modulePrefix}_init.h`);
   if (fs.existsSync(pchPath)) headers.push(pchPath);
@@ -67,21 +70,12 @@ export function computeShardHeaderStamp(root = ROOT, moduleName = "default") {
     h.update(path.relative(root, f).replace(/\\/g, "/") + "\n");
     h.update(fs.readFileSync(f));
   }
+  h.update(JSON.stringify(titleCfg.hotVectorKernels ?? []));
   return h.digest("hex").slice(0, 16);
 }
 
 function computeHeaderTreeHash(wasmPpcIncDir) {
-  const h = crypto.createHash("sha256");
-  const headers = [...walkFiles(HOST_INCLUDE_DIR), ...walkFiles(wasmPpcIncDir)];
-  const pchPath = path.join(RECOMP_DIR, `${MODULE_PREFIX}_pch.h`);
-  const initHPath = path.join(RECOMP_DIR, `${MODULE_PREFIX}_init.h`);
-  if (fs.existsSync(pchPath)) headers.push(pchPath);
-  if (fs.existsSync(initHPath)) headers.push(initHPath);
-  for (const f of headers) {
-    h.update(path.relative(ROOT, f).replace(/\\/g, "/") + "\n");
-    h.update(fs.readFileSync(f));
-  }
-  return h.digest("hex").slice(0, 16);
+  return computeShardHeaderStamp(ROOT, MODULE_NAME);
 }
 
 function runAsync(exe, args, env) {
@@ -215,8 +209,14 @@ async function main() {
     `[shards] ${tasks.length} units total, ${stale.length} to compile, ${tasks.length - stale.length} up-to-date (concurrency=${concurrency}, headerStamp=${headerHash})`
   );
 
+  const SHADOW_DIR = assertInsideBuild(ROOT, path.join(ROOT, "build", "game", "shadow-src", MODULE_NAME));
+  fs.mkdirSync(SHADOW_DIR, { recursive: true });
+
   const t0 = Date.now();
   let completed = 0;
+  let totalShadowedFuncs = 0;
+  let totalHotFuncs = 0;
+  const isHot = hotKernelPredicate(MODULE_NAME === "default" ? TITLE_CONFIG.hotVectorKernels : []);
   let failed = null;
   let nextIdx = 0;
 
@@ -226,9 +226,20 @@ async function main() {
       const task = stale[idx];
       const u0 = Date.now();
       fs.rmSync(task.out + ".stamp", { force: true });
+      let compileSrc = task.src;
+      if (shardRe.test(task.name)) {
+        const rawSrc = fs.readFileSync(task.src, "utf8");
+        const transformed = transformLeafCtxShadow(rawSrc, { isHot });
+        if (transformed.code !== rawSrc) {
+          compileSrc = assertInsideBuild(ROOT, path.join(SHADOW_DIR, task.name));
+          fs.writeFileSync(compileSrc, transformed.code, "utf8");
+          totalShadowedFuncs += transformed.shadowedCount;
+          totalHotFuncs += transformed.hotNames.length;
+        }
+      }
       const res = await runAsync(
         tc.pyExe,
-        [tc.emppPy, "-c", task.src, "-o", task.out, ...task.flags],
+        [tc.emppPy, "-c", compileSrc, "-o", task.out, ...task.flags],
         env
       );
       if (res.status !== 0) {
@@ -307,7 +318,7 @@ async function main() {
   fs.writeFileSync(RECEIPT_PATH, JSON.stringify(receipt, null, 2));
 
   console.log(
-    `[shards] SUCCESS: ${tasks.length} objects (${(totalObjBytes / (1024 * 1024)).toFixed(1)} MiB), 0 emscripten_return_address, ${(elapsedMs / 1000).toFixed(1)}s`
+    `[shards] SUCCESS: ${tasks.length} objects (${(totalObjBytes / (1024 * 1024)).toFixed(1)} MiB), 0 emscripten_return_address, ${totalHotFuncs} hot vector kernels (${totalShadowedFuncs} leaf-ctx shadowed), ${(elapsedMs / 1000).toFixed(1)}s`
   );
 }
 

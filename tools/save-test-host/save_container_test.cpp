@@ -591,7 +591,7 @@ int main() {
     const uint32_t disp2 = eh::g_ld32(nullptr, disp_va);
 
     write_oa(oa_va, ansi_va, str_va, "SynthSave:\\playerdatabase");
-    const uint32_t st_op = call_sys(&__imp__NtOpenFile, fh_va, 0x80000000u, oa_va, iosb_va, 0x20u );
+    const uint32_t st_op = call_sys(&__imp__NtOpenFile, fh_va, 0x80000000u, oa_va, iosb_va, 7u, 0x20u );
     const uint32_t fh = eh::g_ld32(nullptr, fh_va);
     std::memset(eh::guest_ptr(nullptr, data_rd_va), 0, kBigBytes);
     const uint32_t st_rd = call_sys(&__imp__NtReadFile, fh, 0u, 0u, 0u, iosb_va, data_rd_va, kBigBytes, 0u);
@@ -601,7 +601,7 @@ int main() {
                                       eh::guest_ptr(nullptr, data_rd_va), kBigBytes) == 0;
     check("7_reload_enumerate_reopen_existing_and_300kib_parity",
           rc_ce == eh::kErrorSuccess && rc_en1 == eh::kErrorSuccess && cnt1 == 1u &&
-              rc_en2 == eh::kErrorNoMoreFiles && dev_out == 1u && type_out == 1u && disp_c0 == 'F' &&
+              rc_en2 == eh::kErrorNoMoreFiles && dev_out == 1u && type_out == 1u && disp_c0 == 'S' &&
               fname_out == "SynthProfile" && rc_open == eh::kErrorSuccess && disp2 == 2u &&
               st_op == eh::kStatusSuccess && st_rd == eh::kStatusSuccess && rd_len == kBigBytes && bytes_eq);
   }

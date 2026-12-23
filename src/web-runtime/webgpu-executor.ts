@@ -2450,6 +2450,9 @@ export class WebGpuExecutor {
   private memBaseOffset = 0xa0000000;
   private snapshotArmed = false;
   private snapshotRanges: Map<number, number> | null = null;
+  private activeSnapSwapIdx = -1;
+  private activeSnapPreRegs: Uint32Array | null = null;
+  private activeSnapCmds: Uint32Array[] = [];
   private lastSnapshot: ArrayBuffer | null = null;
   private lastSnapshotPromise: Promise<ArrayBuffer> | null = null;
   private snapCarried: Map<number, ResolvedTextureEntry> | null = null;
@@ -3509,11 +3512,20 @@ export class WebGpuExecutor {
     const basePhys = ((d1 >>> 12) & 0xfffff) << 12;
     const dataDim = (d5 >>> 9) & 3;
     let cubeEndPhys = 0;
-    if (dimension === 3 || dataDim === 3) {
-      const w = Math.max(1, Math.min(2048, (d2 & 0x1fff) + 1));
-      const h = Math.max(1, Math.min(2048, ((d2 >>> 13) & 0x1fff) + 1));
-      const info = getXenosTextureFormatInfo(d1 & 0x3f, this.hasBc);
-      cubeEndPhys = (basePhys + 6 * w * h * info.guestBytesPerBlock) >>> 0;
+    if (dimension === 3) {
+      const isStacked = ((d1 >>> 10) & 1) !== 0;
+      const faceCount =
+        dataDim === 3
+          ? 6
+          : dataDim === 1 && isStacked
+            ? Math.max(1, Math.min(6, ((d2 >>> 26) & 0x3f) + 1))
+            : 1;
+      if (faceCount > 1) {
+        const w = Math.max(1, Math.min(2048, (d2 & 0x1fff) + 1));
+        const h = Math.max(1, Math.min(2048, ((d2 >>> 13) & 0x1fff) + 1));
+        const info = getXenosTextureFormatInfo(d1 & 0x3f, this.hasBc);
+        cubeEndPhys = (basePhys + faceCount * w * h * info.guestBytesPerBlock) >>> 0;
+      }
     }
     if (m) {
       m.d0 = d0; m.d1 = d1; m.d2 = d2; m.d3 = d3; m.d4 = d4; m.d5 = d5;
@@ -3578,19 +3590,26 @@ export class WebGpuExecutor {
     const wasmMinDw = 32;
     const wantSnorm = format === 10 && (signBits & 0x0f) === 0x05;
 
-    if (dimension === 3 || dataDim === 3) {
+    if (dimension === 3) {
+      const isStacked = ((d1 >>> 10) & 1) !== 0;
+      const faceCount =
+        dataDim === 3
+          ? 6
+          : dataDim === 1 && isStacked
+            ? Math.max(1, Math.min(6, ((d2 >>> 26) & 0x3f) + 1))
+            : 1;
       const width = Math.max(1, Math.min(2048, (d2 & 0x1fff) + 1));
       const height = Math.max(1, Math.min(2048, ((d2 >>> 13) & 0x1fff) + 1));
       const info = getXenosTextureFormatInfo(format, this.hasBc, signBits);
       if (width === height) {
         const face0 = this.resolvedTextures.get(basePhys);
         if (face0 && face0.width === width && face0.height === height) {
-          for (let f = 0; f < 6; f++) {
-            const fe = this.resolvedTextures.get((basePhys + f * width * height * info.guestBytesPerBlock) >>> 0);
+          const faceStride = width * height * info.guestBytesPerBlock;
+          for (let f = 0; f < faceCount; f++) {
+            const fe = this.resolvedTextures.get((basePhys + f * faceStride) >>> 0);
             if (fe) this.noteCarried(fe, swapIdx);
           }
-          const faceStride = width * height * info.guestBytesPerBlock;
-          const cubeKey = `rcube:${basePhys}:${width}:${face0.format}`;
+          const cubeKey = `rcube:${basePhys}:${width}:${faceCount}:${face0.format}`;
           let cube = this.resolvedCubes.get(cubeKey);
           if (!cube) {
             const vramBytes = estimateTextureVramBytes(width, height, 6, face0.format, 1, 1);
@@ -3616,7 +3635,8 @@ export class WebGpuExecutor {
           if (cube.syncedSwap !== swapIdx) {
             cube.syncedSwap = swapIdx;
             for (let f = 0; f < 6; f++) {
-              const fEntry = this.resolvedTextures.get((basePhys + f * faceStride) >>> 0);
+              const srcFace = Math.min(f, faceCount - 1);
+              const fEntry = this.resolvedTextures.get((basePhys + srcFace * faceStride) >>> 0);
               if (fEntry && fEntry.width === width && fEntry.height === height && fEntry.format === cube.format) {
                 this.pendingCubeCopies.push({ src: fEntry.tex, dst: cube.tex, layer: f, size: width });
               }
@@ -3628,18 +3648,18 @@ export class WebGpuExecutor {
       if (this.loggedTexCube < 4) {
         this.loggedTexCube++;
         this.onLog(
-          `[webgpu] cube#${this.loggedTexCube} phys=0x${basePhys.toString(16)} ${width}x${height} pitch=${pitchTexels} tiled=${tiled?1:0} fmt=${format}->${info.webgpuFormat} end=${endian} swiz=0x${swizzle.toString(16)}`
+          `[webgpu] cube#${this.loggedTexCube} phys=0x${basePhys.toString(16)} ${width}x${height}x${faceCount} ddim=${dataDim} pitch=${pitchTexels} tiled=${tiled?1:0} fmt=${format}->${info.webgpuFormat} end=${endian} swiz=0x${swizzle.toString(16)}`
         );
       }
-      let cached = this.findGuestTexture(basePhys, 2, width, height, 6, pitchTexels, tiled, format, endian, wantSnorm);
+      let cached = this.findGuestTexture(basePhys, 2, width, height, faceCount, pitchTexels, tiled, format, endian, wantSnorm);
       if (cached && cached.lastUsedSwap === swapIdx && !this.snapshotRanges) {
         return { view: cached.view, sampler, meta0: packTextureMeta0(signBits, swizzle, expAdj, cached.format, format) };
       }
-      const footBytes = computeGuestTextureCubeFootprintBytes(width, height, pitchTexels, tiled, info);
+      const footBytes = computeGuestTextureCubeFootprintBytes(width, height, pitchTexels, tiled, info, faceCount);
       const memOff = (this.memBaseOffset + (basePhys & 0x1fffffff)) >>> 0;
       const contentHash = this.exactHasher.hashBytes(guestMemU8, memOff, footBytes, guestMemU32, wasmMinDw);
       const contentHashHi = this.exactHasher.lastHi;
-      this.touchSnapshotRange(basePhys, Math.max(footBytes, 65536));
+      this.touchSnapshotRange(basePhys, Math.max(footBytes, faceCount > 1 ? 65536 : 4096));
       if (!cached || cached.contentHash !== contentHash || cached.contentHashHi !== contentHashHi) {
         const decoded = decodeGuestTextureCube(
           guestMemU8,
@@ -3651,10 +3671,11 @@ export class WebGpuExecutor {
           format,
           endian,
           info,
-          this.memBaseOffset
+          this.memBaseOffset,
+          faceCount
         );
         if (!cached) {
-          const cacheKey = `cube:${basePhys}:${width}x${height}:${pitchTexels}:${tiled ? 1 : 0}:${format}:${endian}:${info.webgpuFormat}`;
+          const cacheKey = `cube:${basePhys}:${width}x${height}x${faceCount}:${pitchTexels}:${tiled ? 1 : 0}:${format}:${endian}:${info.webgpuFormat}`;
           const vramBytes = estimateTextureVramBytes(decoded.uploadWidth, decoded.uploadHeight, 6, info.webgpuFormat, 1, 1);
           const tex = this.createTrackedTexture({
             size: [decoded.uploadWidth, decoded.uploadHeight, 6],
@@ -3666,7 +3687,7 @@ export class WebGpuExecutor {
             physAddr: basePhys,
             rawWidth: width,
             rawHeight: height,
-            rawDepth: 6,
+            rawDepth: faceCount,
             pitchTexels,
             tiled,
             xenosFmt: format,
@@ -3707,17 +3728,21 @@ export class WebGpuExecutor {
       cached.lastUsedSwap = swapIdx;
       return { view: cached.view, sampler, meta0: packTextureMeta0(signBits, swizzle, expAdj, cached.format, format) };
     }
-    if (dimension === 2 || dataDim === 2) {
+    if (dimension === 2) {
       const isStacked = ((d1 >>> 10) & 1) !== 0;
-      const width = isStacked
+      const use2dOrStackedSize = isStacked || dataDim !== 2;
+      const width = use2dOrStackedSize
         ? Math.max(1, Math.min(2048, (d2 & 0x1fff) + 1))
         : Math.max(1, Math.min(256, (d2 & 0x7ff) + 1));
-      const height = isStacked
+      const height = use2dOrStackedSize
         ? Math.max(1, Math.min(2048, ((d2 >>> 13) & 0x1fff) + 1))
         : Math.max(1, Math.min(256, ((d2 >>> 11) & 0x7ff) + 1));
-      const depth = isStacked
-        ? Math.max(1, Math.min(64, ((d2 >>> 26) & 0x3f) + 1))
-        : Math.max(1, Math.min(256, ((d2 >>> 22) & 0x3ff) + 1));
+      const depth =
+        dataDim === 2 && !isStacked
+          ? Math.max(1, Math.min(256, ((d2 >>> 22) & 0x3ff) + 1))
+          : isStacked
+            ? Math.max(1, Math.min(64, ((d2 >>> 26) & 0x3f) + 1))
+            : 1;
       const info = getXenosTextureFormatInfo(format, this.hasBc, signBits);
       if (this.loggedTex3d < 4) {
         this.loggedTex3d++;
@@ -4427,30 +4452,37 @@ export class WebGpuExecutor {
           : null;
     }
     this.curSliceMemI32 = this.cachedOccMemI32;
-    const hybridDeadline = this.hybrid ? Math.max(WebGpuExecutor.liveWaitLimitMs, 1500) : WebGpuExecutor.liveWaitLimitMs;
-    this.demandDeadline = tFrame0 + hybridDeadline;
-    this.fallbackCandidate = null;
-    this.curFrontPhys = 0;
-    this.curSwapIdx = swapIdx;
-
     const cmdBase = cmdPtrBytes >>> 2;
     const cmdEnd = cmdBase + cmdDwords;
     const endsWithSwap = cmdDwords >= 13 && wasmMemU32[cmdEnd - 13] === OP_SWAP && wasmMemU32[cmdEnd - 12] === 13;
     const isMidFrameSlice =
       !endsWithSwap && cmdDwords >= 2 && wasmMemU32[cmdEnd - 2] === OP_SLICE_END && wasmMemU32[cmdEnd - 1] === 2;
     const isNewFrame = this.lastSnapRingSwapIdx !== swapIdx;
+    const hybridDeadline = this.hybrid ? Math.max(WebGpuExecutor.liveWaitLimitMs, 1500) : WebGpuExecutor.liveWaitLimitMs;
     if (isNewFrame) {
+      this.demandDeadline = tFrame0 + hybridDeadline;
       this.curFramePrehashList.length = 0;
     }
+    this.fallbackCandidate = null;
+    this.curFrontPhys = 0;
+    this.curSwapIdx = swapIdx;
 
-    const recordingSnap = !isMidFrameSlice && this.snapshotArmed;
-    let snapPreRegs: Uint32Array | null = null;
-    if (recordingSnap) {
+    if (this.activeSnapPreRegs && this.activeSnapSwapIdx !== swapIdx) {
+      this.activeSnapSwapIdx = -1;
+      this.activeSnapPreRegs = null;
+      this.activeSnapCmds = [];
+      this.snapshotRanges = null;
+      this.snapCarried = null;
+    }
+    if (isNewFrame && this.snapshotArmed) {
       this.snapshotArmed = false;
-      snapPreRegs = new Uint32Array(this.regs);
+      this.activeSnapSwapIdx = swapIdx;
+      this.activeSnapPreRegs = new Uint32Array(this.regs);
+      this.activeSnapCmds = [];
       this.snapshotRanges = new Map();
       this.snapCarried = new Map();
     }
+    const recordingSnap = this.activeSnapPreRegs !== null && this.activeSnapSwapIdx === swapIdx;
 
     let prehashDispatched = false;
     if (
@@ -4596,17 +4628,38 @@ export class WebGpuExecutor {
     }
 
     let snapBase: ArrayBuffer | null = null;
-    const snapCarried = this.snapCarried ? [...this.snapCarried.values()] : [];
-    this.snapCarried = null;
-    if (recordingSnap && snapPreRegs && this.snapshotRanges) {
-      snapBase = this.serializeFrameSnapshot(
-        wasmMemU8,
-        wasmMemU32.subarray(cmdBase, cmdEnd),
-        snapPreRegs,
-        this.snapshotRanges,
-        swapIdx
-      );
-      this.snapshotRanges = null;
+    let snapCarried: ResolvedTextureEntry[] = [];
+    if (recordingSnap && this.activeSnapPreRegs && this.snapshotRanges) {
+      const sliceEnd = isMidFrameSlice ? cmdEnd - 2 : cmdEnd;
+      if (sliceEnd > cmdBase) {
+        this.activeSnapCmds.push(wasmMemU32.slice(cmdBase, sliceEnd));
+      }
+      if (!isMidFrameSlice) {
+        let totalDwords = 0;
+        for (let i = 0; i < this.activeSnapCmds.length; i++) totalDwords += this.activeSnapCmds[i]!.length;
+        const fullCmds = new Uint32Array(totalDwords);
+        let off = 0;
+        for (let i = 0; i < this.activeSnapCmds.length; i++) {
+          const part = this.activeSnapCmds[i]!;
+          fullCmds.set(part, off);
+          off += part.length;
+        }
+        snapBase = this.serializeFrameSnapshot(
+          wasmMemU8,
+          fullCmds,
+          this.activeSnapPreRegs,
+          this.snapshotRanges,
+          swapIdx
+        );
+        snapCarried = this.snapCarried ? [...this.snapCarried.values()] : [];
+        this.activeSnapSwapIdx = -1;
+        this.activeSnapPreRegs = null;
+        this.activeSnapCmds = [];
+        this.snapshotRanges = null;
+        this.snapCarried = null;
+      }
+    } else if (!isMidFrameSlice) {
+      this.snapCarried = null;
     }
     const tGuestReadDone = this.guestReadEnd = performance.now();
     this.stats.timeGuestReadMsTotal += tGuestReadDone - tFrame0;
@@ -4634,7 +4687,7 @@ export class WebGpuExecutor {
         else this.pipeWaitBankMs = Math.min(cap, this.pipeWaitBankMs + (tWait0 - this.pipeWaitBankT) * this.pipeWaitRefillPerMs);
         this.pipeWaitBankT = tWait0;
         const limitMs = Math.max(0, Math.min(this.pipeWaitBankMs, frameDeadline - tWait0,
-          tFrame0 + hybridDeadline - tWait0));
+          this.demandDeadline - tWait0));
         waitDone = this.waitUntilDeadline(allReady, tWait0 + limitMs).then((t) => {
           const end = performance.now();
           if (t) this.expiredWaitThrough = Math.max(this.expiredWaitThrough, tWait0 + limitMs);

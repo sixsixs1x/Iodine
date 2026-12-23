@@ -38,6 +38,8 @@ void __imp__NtWaitForMultipleObjectsEx(PPCContext& ctx, uint8_t* base);
 void __imp__KeDelayExecutionThread(PPCContext& ctx, uint8_t* base);
 void __imp__NtClose(PPCContext& ctx, uint8_t* base);
 void __imp__RtlNtStatusToDosError(PPCContext& ctx, uint8_t* base);
+void __imp__InterlockedPopEntrySList(PPCContext& ctx, uint8_t* base);
+void __imp__InterlockedFlushSList(PPCContext& ctx, uint8_t* base);
 }
 
 namespace eh {
@@ -233,7 +235,7 @@ uint32_t open_file(uint32_t scratch, const char* path, uint32_t open_opts) {
   const uint32_t h_out = scratch + 0x100u;
   const uint32_t iosb_va = scratch + 0x110u;
   eh::g_st32(nullptr, h_out, 0u);
-  const uint32_t st = call_sys(&__imp__NtOpenFile, h_out, 0x80000000u, oa_va, iosb_va, open_opts);
+  const uint32_t st = call_sys(&__imp__NtOpenFile, h_out, 0x80000000u, oa_va, iosb_va, 7u, open_opts);
   return st == eh::kStatusSuccess ? eh::g_ld32(nullptr, h_out) : 0u;
 }
 
@@ -718,14 +720,14 @@ int main() {
 
   bool gpu_snap_ok = true;
   {
-    const uint32_t gpu_phys_va = k.mem().alloc_physical(0x40000u, 0x1000u, 0x04u);
+    const uint32_t gpu_phys_va = k.mem().alloc_physical(0x80000u, 0x10000u, 0x04u);
     const uint32_t rb_va = gpu_phys_va;
     const uint32_t rb_bytes = 0x1000u;
     const uint32_t rb_mask = (rb_bytes >> 2) - 1u;
     const uint32_t fence_va = gpu_phys_va + 0x2000u;
     const uint32_t vb_va = gpu_phys_va + 0x4000u;
     const uint32_t ib_va = gpu_phys_va + 0x5000u;
-    const uint32_t big_vb_va = gpu_phys_va + 0x10000u;
+    const uint32_t big_vb_va = gpu_phys_va + 0x30000u;
     const uint32_t fence_phys = fence_va & 0x1FFFFFFFu;
     const uint32_t vb_phys = vb_va & 0x1FFFFFFFu;
     const uint32_t ib_phys = ib_va & 0x1FFFFFFFu;
@@ -883,9 +885,9 @@ int main() {
     check("case9b_midframe_double_overwrite_captures_both_versions_in_order", ok_9b);
     if (!ok_9b) gpu_snap_ok = false;
 
-    fill_u32(big_vb_va, 32768u, 0x55550000u);
+    fill_u32(big_vb_va, 65536u, 0x55550000u);
     emit_type3(0x2Du ,
-               {(1u << 16) | (95u * 2u), big_vb_phys | 3u, (32768u << 2) | 2u});
+               {(1u << 16) | (95u * 2u), big_vb_phys | 3u, (65536u << 2) | 2u});
     emit_type3(0x22u , {0u, (6u << 16) | 4u, ib_phys, 6u});
     emit_type3(0x64u , {0x53574150u, 0x10000000u, 1280u, 720u});
     kick_ring();
@@ -900,7 +902,7 @@ int main() {
       std::lock_guard<std::mutex> lk(snap_mu);
       bool snap_on_static = false, snap_on_mutated = false;
       for (const auto& e : frames_snaps[2]) if (e.phys == big_vb_phys) snap_on_static = true;
-      for (const auto& e : frames_snaps[3]) if (e.phys == big_vb_phys && e.bytes == 131072u) snap_on_mutated = true;
+      for (const auto& e : frames_snaps[3]) if (e.phys == big_vb_phys && e.bytes == 262144u) snap_on_mutated = true;
       ok_9c = (!snap_on_static && snap_on_mutated);
     }
     check("case9c_static_large_vb_zero_overhead_until_mutated", ok_9c);
@@ -986,6 +988,59 @@ int main() {
     const uint32_t ok_dos = call_sys(&__imp__RtlNtStatusToDosError, eh::kStatusSuccess);
     check("case10_ntstatus_eof_maps_to_error_handle_eof",
           eof_dos == 38u && pend_dos == eh::kErrorIoPending && to_dos == 258u && ok_dos == 0u);
+  }
+
+  {
+    uint8_t* base = k.membase();
+    constexpr uint32_t kNodes = 64u, kThreads = 4u, kRounds = 100000u;
+    const uint32_t hdr = mem_va + 0x80000u;
+    const uint32_t nodes = hdr + 0x100u;
+    std::memset(eh::guest_ptr(base, hdr), 0, 0x100u + kNodes * 16u);
+    auto guest_push = [&](uint32_t node) {
+      auto* h = reinterpret_cast<std::atomic<uint64_t>*>(eh::guest_ptr(base, hdr));
+      uint64_t raw = h->load(std::memory_order_acquire);
+      for (;;) {
+        const uint64_t old = __builtin_bswap64(raw);
+        eh::g_st32(base, node, static_cast<uint32_t>(old >> 32));
+        const uint32_t lo = ((static_cast<uint32_t>(old) + 0x10000u) & 0xFFFF0000u) |
+                            ((static_cast<uint32_t>(old) + 1u) & 0xFFFFu);
+        if (h->compare_exchange_strong(raw, __builtin_bswap64((static_cast<uint64_t>(node) << 32) | lo),
+                                       std::memory_order_acq_rel, std::memory_order_acquire)) {
+          return;
+        }
+      }
+    };
+    for (uint32_t i = 0; i < kNodes; ++i) guest_push(nodes + i * 16u);
+    std::vector<std::atomic<uint32_t>> owned(kNodes);
+    std::atomic<uint32_t> double_owned{0}, bad_ptr{0};
+    std::vector<std::thread> ts;
+    for (uint32_t t = 0; t < kThreads; ++t) {
+      ts.emplace_back([&] {
+        for (uint32_t r = 0; r < kRounds; ++r) {
+          const uint32_t n = call_sys(&__imp__InterlockedPopEntrySList, hdr);
+          if (n == 0) continue;
+          const uint32_t idx = (n - nodes) / 16u;
+          if (n < nodes || idx >= kNodes || ((n - nodes) & 15u)) {
+            bad_ptr.fetch_add(1u);
+            continue;
+          }
+          if (owned[idx].exchange(1u, std::memory_order_acq_rel)) double_owned.fetch_add(1u);
+          owned[idx].store(0u, std::memory_order_release);
+          guest_push(n);
+        }
+      });
+    }
+    for (auto& th : ts) th.join();
+    const uint32_t depth = eh::g_ld16(base, hdr + 4u);
+    uint32_t walked = 0;
+    for (uint32_t n = call_sys(&__imp__InterlockedFlushSList, hdr); n != 0 && walked <= kNodes; ++walked) {
+      n = eh::g_ld32(base, n);
+    }
+    std::printf("    slist: nodes=%u walked=%u depth=%u doubleOwned=%u badPtr=%u emptyAfterFlush=%d\n", kNodes,
+                walked, depth, double_owned.load(), bad_ptr.load(), eh::g_ld32(base, hdr) == 0u);
+    check("case11_slist_pop_is_atomic_with_guest_push",
+          walked == kNodes && depth == kNodes && double_owned.load() == 0u && bad_ptr.load() == 0u &&
+              eh::g_ld32(base, hdr) == 0u);
   }
 
   k.shutdown();

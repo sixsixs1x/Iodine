@@ -1224,6 +1224,8 @@ uint64_t xma_error_status_sets(uint32_t reason) noexcept;
 uint64_t xma_kicks_output_full() noexcept;
 uint64_t xma_kicks_starved() noexcept;
 uint64_t xma_loop_wraps() noexcept;
+uint64_t slist_pops() noexcept;
+uint64_t slist_races() noexcept;
 uint64_t xma_decoder_creates() noexcept;
 uint32_t xma_take_active_contexts() noexcept;
 uint32_t xma_peek_active_contexts() noexcept;
@@ -1284,6 +1286,8 @@ std::string EhKernel::format_telemetry_json() {
      << "\"xmaKicksOutputFull\":" << xma_kicks_output_full() << ","
      << "\"xmaKicksStarved\":" << xma_kicks_starved() << ","
      << "\"xmaLoopWraps\":" << xma_loop_wraps() << ","
+     << "\"slistPops\":" << slist_pops() << ","
+     << "\"slistRaces\":" << slist_races() << ","
      << "\"xmaDecoderCreates\":" << xma_decoder_creates() << ","
      << "\"xmaActiveContexts\":" << (reset_max ? xma_take_active_contexts() : xma_peek_active_contexts()) << ","
      << "\"audioPumpCallbacks\":" << audio_pump_callbacks() << ","

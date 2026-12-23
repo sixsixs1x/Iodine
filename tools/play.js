@@ -1202,12 +1202,15 @@ async function main() {
       return;
     }
     if (pathname === "/eh-vfs/open" && req.method === "POST") {
+      const vp = urlObj.searchParams.get("path") || "";
+      const st = vfs.stat(vp, Number(urlObj.searchParams.get("create") || 1));
       res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify(vfs.stat(urlObj.searchParams.get("path") || "", Number(urlObj.searchParams.get("create") || 1))));
+      res.end(JSON.stringify(st));
       return;
     }
     if (pathname === "/eh-vfs/read") {
-      vfs.readAsync(urlObj.searchParams.get("path") || "", urlObj.searchParams.get("offset") || 0, urlObj.searchParams.get("length") || 0)
+      const vp = urlObj.searchParams.get("path") || "";
+      vfs.readAsync(vp, urlObj.searchParams.get("offset") || 0, urlObj.searchParams.get("length") || 0)
         .then((data) => {
           if (data === null) { res.writeHead(404); res.end(); return; }
           res.writeHead(200, { "Content-Type": "application/octet-stream", "Content-Length": data.length });

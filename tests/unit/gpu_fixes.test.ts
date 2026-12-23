@@ -8,6 +8,7 @@ import { translateXenosShaderToWgsl } from "../../src/web-runtime/xenos-wgsl";
 import {
   computeGuestTexture2DFootprintBytes,
   computeGuestTextureCubeFootprintBytes,
+  decodeGuestTextureCube,
   decodeGuestTextureSlice2D,
   getXenosTextureFormatInfo,
   hashGuestRangeExact,
@@ -2421,5 +2422,100 @@ describe("regressions (footprints, non-linear 64-bit hash + memcmp, snapshot ver
     expect(jobs.slice(3).map((j) => j.topo)).toEqual(["triangle-list", "line-list"]);
     for (const j of jobs) j.finish();
     await frameP;
+  });
+
+  it("replicates face 0 instead of reading adjacent VRAM when a 2D texture (dataDim !== 3) is bound to tfetchCube", () => {
+    const info = getXenosTextureFormatInfo(18, true);
+    const w = 256;
+    const h = 256;
+    const face2dBytes = computeGuestTexture2DFootprintBytes(w, h, w, true, info);
+    expect(face2dBytes).toBe(32768);
+    expect(computeGuestTextureCubeFootprintBytes(w, h, w, true, info, 1)).toBe(32768);
+    expect(computeGuestTextureCubeFootprintBytes(w, h, w, true, info, 6)).toBe(32768 * 6);
+
+    const mem = new Uint8Array(face2dBytes * 6);
+    mem.fill(0x11, 0, face2dBytes);
+    mem.fill(0xcc, face2dBytes);
+
+    const dec1 = decodeGuestTextureCube(mem, 0, w, h, w, true, 18, 0, info, 0, 1);
+    expect(dec1.depthOrLayers).toBe(6);
+    const faceOutBytes = dec1.bytesPerRow * dec1.rowsPerImage;
+    const slice0 = dec1.data.subarray(0, faceOutBytes);
+    expect(slice0.every((b) => b === 0x11)).toBe(true);
+    for (let f = 1; f < 6; f++) {
+      expect(dec1.data.subarray(f * faceOutBytes, (f + 1) * faceOutBytes)).toEqual(slice0);
+    }
+
+    const dec6 = decodeGuestTextureCube(mem, 0, w, h, w, true, 18, 0, info, 0, 6);
+    expect(dec6.data.subarray(0, faceOutBytes).every((b) => b === 0x11)).toBe(true);
+    for (let f = 1; f < 6; f++) {
+      expect(dec6.data.subarray(f * faceOutBytes, (f + 1) * faceOutBytes).every((b) => b === 0xcc)).toBe(true);
+    }
+
+    const uploads: Array<{ bytes: Uint8Array; depth: number }> = [];
+    const exec = new WebGpuExecutor();
+    Object.assign(exec, {
+      hasBc: true,
+      memBaseOffset: 0,
+      device: {
+        createSampler: () => ({}),
+        createTexture: () => ({ createView: () => ({}), destroy: () => {} }),
+        queue: {
+          writeTexture: (
+            _dst: unknown,
+            buf: ArrayBuffer,
+            layout: { offset?: number },
+            size: [number, number, number]
+          ) => {
+            uploads.push({ bytes: new Uint8Array(buf, layout.offset ?? 0).slice(), depth: size[2] });
+          },
+        },
+      },
+    });
+    const exPriv = exec as unknown as {
+      regs: Uint32Array;
+      resolveTextureBindingUncached(
+        u8: Uint8Array,
+        u32: Uint32Array,
+        slot: number,
+        dim: number,
+        swapIdx: number
+      ): unknown;
+    };
+    const slot = 4;
+    const base = 0x4800 + slot * 6;
+    const d0 = (2 | ((w >> 5) << 22) | (1 << 31)) >>> 0;
+    const d1 = (18 | (0 << 12)) >>> 0;
+    const d2 = ((w - 1) | ((h - 1) << 13)) >>> 0;
+    const d3 = (0x688 << 1) >>> 0;
+    const u32 = new Uint32Array(mem.buffer);
+
+    const prevUsage = (globalThis as Record<string, unknown>).GPUTextureUsage;
+    (globalThis as Record<string, unknown>).GPUTextureUsage = { TEXTURE_BINDING: 0x04, COPY_DST: 0x02 };
+    try {
+      exPriv.regs[base] = d0;
+      exPriv.regs[base + 1] = d1;
+      exPriv.regs[base + 2] = d2;
+      exPriv.regs[base + 3] = d3;
+      exPriv.regs[base + 4] = 0;
+      exPriv.regs[base + 5] = (1 << 9) >>> 0;
+      exPriv.resolveTextureBindingUncached(mem, u32, slot, 3, 1);
+      expect(uploads).toHaveLength(1);
+      expect(uploads[0]!.depth).toBe(6);
+      expect(uploads[0]!.bytes.every((b) => b === 0x11)).toBe(true);
+
+      mem.fill(0x55, face2dBytes * 2, face2dBytes * 3);
+      exPriv.resolveTextureBindingUncached(mem, u32, slot, 3, 2);
+      expect(uploads).toHaveLength(1);
+
+      exPriv.regs[base + 5] = (3 << 9) >>> 0;
+      exPriv.resolveTextureBindingUncached(mem, u32, slot, 3, 3);
+      expect(uploads).toHaveLength(2);
+      expect(uploads[1]!.bytes.subarray(0, faceOutBytes).every((b) => b === 0x11)).toBe(true);
+      expect(uploads[1]!.bytes.subarray(faceOutBytes * 2, faceOutBytes * 3).every((b) => b === 0x55)).toBe(true);
+    } finally {
+      if (prevUsage === undefined) delete (globalThis as Record<string, unknown>).GPUTextureUsage;
+      else (globalThis as Record<string, unknown>).GPUTextureUsage = prevUsage;
+    }
   });
 });

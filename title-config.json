@@ -8,6 +8,10 @@
   "analysisManifestRelPath": ".toolchains/cogbox/Gears3-Native/gow3_manifest_tu6.toml",
   "minCompiledFunctions": 55000,
   "minDispatchMappings": 290000,
+  "hotVectorKernels": [
+    ["0x82D10278", "0x82D12B18"],
+    ["0x82FDD000", "0x82FFE2FC"]
+  ],
   "vfs": {
     "enableZipExtraField0x1123": false
   },

@@ -1806,26 +1806,57 @@ EH_EXPORT(KeReleaseSpinLockFromRaisedIrql) {
   eh::ret_u32(ctx, 0);
 }
 
+namespace {
+inline uint64_t* slist_header(uint8_t* base, uint32_t hdr_va) noexcept {
+  return reinterpret_cast<uint64_t*>(eh::guest_ptr(base, hdr_va & ~7u));
+}
+std::atomic<uint64_t> g_slist_pops{0}, g_slist_races{0};
+}
+
+namespace eh {
+uint64_t slist_pops() noexcept { return g_slist_pops.load(std::memory_order_relaxed); }
+uint64_t slist_races() noexcept { return g_slist_races.load(std::memory_order_relaxed); }
+}
+
 EH_EXPORT(InterlockedFlushSList) {
-  const uint32_t hdr_va = eh::arg_u32(ctx, base, 0);
-  std::lock_guard<std::mutex> lk(g_spin_mu);
-  uint32_t next = eh::g_ld32(base, hdr_va);
-  eh::g_st32(base, hdr_va, 0);
-  eh::g_st16(base, hdr_va + 4, 0);
-  eh::ret_u32(ctx, next);
+  uint64_t* hdr = slist_header(base, eh::arg_u32(ctx, base, 0));
+  uint64_t raw = __atomic_load_n(hdr, __ATOMIC_ACQUIRE);
+  for (;;) {
+    const uint64_t old = __builtin_bswap64(raw);
+    if ((old >> 32) == 0) {
+      eh::ret_u32(ctx, 0);
+      return;
+    }
+    if (__atomic_compare_exchange_n(hdr, &raw, __builtin_bswap64(old & 0xFFFFull), false,
+                                    __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+      eh::ret_u32(ctx, static_cast<uint32_t>(old >> 32));
+      return;
+    }
+    g_slist_races.fetch_add(1, std::memory_order_relaxed);
+  }
 }
 
 EH_EXPORT(InterlockedPopEntrySList) {
-  const uint32_t hdr_va = eh::arg_u32(ctx, base, 0);
-  std::lock_guard<std::mutex> lk(g_spin_mu);
-  uint32_t head = eh::g_ld32(base, hdr_va);
-  if (head) {
-    uint32_t next = eh::g_ld32(base, head);
-    eh::g_st32(base, hdr_va, next);
-    uint16_t depth = eh::g_ld16(base, hdr_va + 4);
-    if (depth > 0) eh::g_st16(base, hdr_va + 4, static_cast<uint16_t>(depth - 1));
+  uint64_t* hdr = slist_header(base, eh::arg_u32(ctx, base, 0));
+  uint64_t raw = __atomic_load_n(hdr, __ATOMIC_ACQUIRE);
+  for (;;) {
+    const uint64_t old = __builtin_bswap64(raw);
+    const uint32_t head = static_cast<uint32_t>(old >> 32);
+    if (head == 0) {
+      eh::ret_u32(ctx, 0);
+      return;
+    }
+    const uint32_t depth = static_cast<uint32_t>(old >> 16) & 0xFFFFu;
+    const uint64_t next = (static_cast<uint64_t>(eh::g_ld32(base, head)) << 32) |
+                          (static_cast<uint64_t>(depth ? depth - 1u : 0u) << 16) | (old & 0xFFFFull);
+    if (__atomic_compare_exchange_n(hdr, &raw, __builtin_bswap64(next), false, __ATOMIC_ACQ_REL,
+                                    __ATOMIC_ACQUIRE)) {
+      g_slist_pops.fetch_add(1, std::memory_order_relaxed);
+      eh::ret_u32(ctx, head);
+      return;
+    }
+    g_slist_races.fetch_add(1, std::memory_order_relaxed);
   }
-  eh::ret_u32(ctx, head);
 }
 
 EH_EXPORT(KeInitializeDpc) {

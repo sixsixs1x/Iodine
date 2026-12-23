@@ -152,7 +152,7 @@ struct EhGpuOccState {
   uint64_t midframe_slices = 0;
 };
 
-static constexpr uint32_t kStreamSliceDrawThreshold = 300u;
+static constexpr uint32_t kStreamSliceDrawThreshold = 600u;
 
 EhGpuOccState s_occ;
 

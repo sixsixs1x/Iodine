@@ -12,7 +12,17 @@
     [[clang::musttail]] return __imp__##name(ctx, base);                       \
   }                                                                            \
   extern "C" void __imp__##name([[maybe_unused]] PPCContext& __restrict ctx,   \
-                                uint8_t* base)
+                                [[maybe_unused]] uint8_t* base)
+
+#undef DEFINE_REX_LEAF_FUNC
+#define DEFINE_REX_LEAF_FUNC(name)                                                    \
+  extern "C" void __imp__##name(PPCContext& __restrict, uint8_t*);                    \
+  __attribute__((weak, noinline)) extern "C" void name(                               \
+      PPCContext& __restrict ctx, uint8_t* base) {                                    \
+    [[clang::musttail]] return __imp__##name(ctx, base);                              \
+  }                                                                                   \
+  extern "C" void __imp__##name([[maybe_unused]] PPCContext& __restrict _eh_ctx_ext,  \
+                                [[maybe_unused]] uint8_t* base)
 
 #undef REX_PHYS_HOST_OFFSET
 #define REX_PHYS_HOST_OFFSET(addr) 0u
