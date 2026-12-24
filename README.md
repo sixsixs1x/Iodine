@@ -2,7 +2,7 @@
 
 Xbox 360 web runtime for Gears of War 3.
 
-Proof of concept. Expect issues.
+Proof of concept. Expect issues. Status: Act I is playable at a stable 29-30 FPS.
 
 You'll need your own copy of Gears of War 3 (4D5308AB) + TU6.
 
